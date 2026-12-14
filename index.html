@@ -1,0 +1,121 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>字級韻律 Type Scale Rhythm</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:#f6f2ea;color:#222;line-height:1.55}
+header{padding:22px 18px 6px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#b3541e}.sub{color:#665;max-width:780px}
+main{max-width:1080px;margin:auto;padding:14px;display:grid;gap:14px}@media(min-width:840px){main{grid-template-columns:340px 1fr}}
+.card{background:#fffdf8;border:1px solid #e3d9c8;border-radius:16px;padding:16px}.wide{grid-column:1/-1}
+label{display:flex;justify-content:space-between;font-size:14px;margin:12px 0 4px}input[type=range]{width:100%;accent-color:#b3541e}
+select,textarea{width:100%;padding:9px;border-radius:9px;border:1px solid #cbb;background:#fff;font:inherit}
+button{background:#b3541e;color:#fff;border:0;padding:10px 14px;border-radius:10px;font-weight:700;cursor:pointer;margin:8px 4px 0 0}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid #e8dfcf;padding:6px;text-align:right}td:first-child,th:first-child{text-align:left}
+.preview{position:relative;overflow:hidden;border:1px solid #e3d9c8;border-radius:12px;padding:6px 14px;background:#fff}
+.mono{font-family:ui-monospace,monospace;font-size:13px;white-space:pre-wrap}.badge{display:inline-block;background:#f3e2d3;color:#8a3d12;padding:2px 9px;border-radius:99px;font-size:12px}
+footer{max-width:1080px;margin:auto;padding:10px 18px 34px;color:#887;font-size:13px}.bar{height:10px;background:#eee;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:#b3541e}
+</style></head><body>
+<header><span class="badge">模組化字級 · 基線格線 · 中西混排</span><h1>字級<span>韻律</span></h1>
+<p class="sub">Type Scale Rhythm：以模組化比例產生字級階梯，將行高吸附到基線格線，並處理漢字 em 方框與拉丁字母 x-height 之間的節奏衝突——漢字視覺佔滿 em，拉丁小寫只佔約半 em，同字級混排時需光學補償與較寬鬆行距。</p></header>
+<main>
+<section class="card"><h2>🎛️ 參數</h2>
+<label>基準字級 base（px）<b id="bv"></b></label><input id="base" type="range" min="12" max="22" step="0.5" value="16">
+<label>比例 ratio</label><select id="ratio">
+<option value="1.125">1.125 大二度 Major Second</option><option value="1.2">1.200 小三度 Minor Third</option>
+<option value="1.25" selected>1.250 大三度 Major Third</option><option value="1.333">1.333 完全四度 Perfect Fourth</option>
+<option value="1.414">1.414 增四度 Augmented Fourth</option><option value="1.5">1.500 完全五度 Perfect Fifth</option>
+<option value="1.618">1.618 黃金比例 Golden Ratio</option></select>
+<label>基線格 baseline（px）<b id="blv"></b></label><input id="baseline" type="range" min="2" max="16" step="0.5" value="4">
+<label>理想行高倍率 leading<b id="ldv"></b></label><input id="leading" type="range" min="1.1" max="2" step="0.05" value="1.6">
+<label>漢字光學縮放 CJK scale<b id="cjv"></b></label><input id="cjk" type="range" min="0.85" max="1.05" step="0.01" value="0.96">
+<label>拉丁 x-height 比（相對 em）<b id="xhv"></b></label><input id="xheight" type="range" min="0.4" max="0.6" step="0.01" value="0.5">
+<button id="opt">最佳化基線格</button><button id="copy">複製 CSS 變數</button>
+<div id="score" class="mono" style="margin-top:12px"></div><div class="bar"><i id="scoreBar"></i></div>
+<div id="optOut" class="mono"></div></section>
+<section class="card"><h2>👁️ 混排預覽（基線格線）</h2><div id="preview" class="preview"></div>
+<p style="color:#776;font-size:13px">背景橫線為基線格；每段行高皆為格線整數倍，段落間距亦吸附格線，跨欄文字基線對齊。漢字以 CJK scale 微縮，補償其滿 em 方框造成的「看起來比較大」。</p></section>
+<section class="card wide"><h2>📏 字級階梯表</h2><div style="overflow-x:auto"><table id="tbl"></table></div></section>
+<section class="card wide"><h2>🧮 CSS 輸出</h2><textarea id="css" rows="9" readonly></textarea></section>
+</main><footer>非營利教育用途，教學示意工具。字體度量（x-height、漢字字面率）因字體而異，數值為教學近似，請以實際字體校準。</footer>
+<script>
+"use strict";
+var STEPS=[{n:"caption",k:-2},{n:"small",k:-1},{n:"body",k:0},{n:"h4",k:1},{n:"h3",k:2},{n:"h2",k:3},{n:"h1",k:4},{n:"display",k:5}];
+function scaleSize(base,ratio,step){return base*Math.pow(ratio,step);}
+function scaleSteps(base,ratio){return STEPS.map(function(s){return{name:s.n,step:s.k,size:scaleSize(base,ratio,s.k)};});}
+function snapLineHeight(fontSize,leading,baseline){
+ if(!(baseline>0))return fontSize*leading;
+ return Math.ceil(fontSize*leading/baseline)*baseline;}
+function snapToBaseline(value,baseline){if(!(baseline>0))return value;return Math.round(value/baseline)*baseline;}
+function cjkAdjustedSize(latinSize,cjkScale){return latinSize*cjkScale;}
+/* Visual-density model: ideograph ink fills ~0.88em box; latin lowercase body ~ xHeight.
+   Perceived size mismatch when mixing at same nominal size: */
+function perceivedMismatch(cjkScale,xHeight){
+ var cjkVisual=0.88*cjkScale;               /* ideograph face height in em */
+ var latinVisual=xHeight+0.21;              /* x-height + ascender allowance, em */
+ return Math.abs(cjkVisual-latinVisual);}
+function rhythmScore(base,ratio,baseline,leading,cjkScale,xHeight){
+ /* 0..100: penalize line-height waste from snapping + perceived mismatch */
+ var steps=scaleSteps(base,ratio),waste=0;
+ steps.forEach(function(s){var ideal=s.size*leading,snapped=snapLineHeight(s.size,leading,baseline);
+  waste+=(snapped-ideal)/ideal;});
+ var avgWaste=waste/steps.length;
+ var mismatch=perceivedMismatch(cjkScale==null?0.96:cjkScale,xHeight==null?0.5:xHeight);
+ var score=100-avgWaste*220-mismatch*55;
+ return Math.max(0,Math.min(100,score));}
+function optimizeBaseline(base,ratio,leading,cjkScale,xHeight){
+ var best=null;
+ for(var b=2;b<=16.001;b+=0.5){var sc=rhythmScore(base,ratio,b,leading,cjkScale,xHeight);
+  /* prefer larger grid on near-ties: coarser grid = stronger rhythm */
+  if(!best||sc>best.score+0.15)best={baseline:Math.round(b*2)/2,score:sc};}
+ return best;}
+function buildScale(base,ratio,baseline,leading,cjkScale){
+ return scaleSteps(base,ratio).map(function(s){
+  var lh=snapLineHeight(s.size,leading,baseline);
+  return {name:s.name,step:s.step,size:s.size,cjkSize:cjkAdjustedSize(s.size,cjkScale),
+          lineHeight:lh,lineHeightRatio:lh/s.size,baselineUnits:baseline>0?lh/baseline:null,
+          marginAfter:snapToBaseline(s.size*0.75,baseline)};});}
+function cssVariables(rows,baseline){
+ var out=[":root{","  --baseline:"+baseline+"px;"];
+ rows.forEach(function(r){out.push("  --text-"+r.name+":"+r.size.toFixed(2)+"px;");
+  out.push("  --leading-"+r.name+":"+r.lineHeight.toFixed(1)+"px; /* "+r.baselineUnits+" baselines */");});
+ out.push("}");return out.join("\n");}
+var state={base:16,ratio:1.25,baseline:4,leading:1.6,cjkScale:0.96,xHeight:0.5};
+function $(id){return document.getElementById(id);}
+var SAMPLES={display:"韻律 Rhythm",h1:"字級階梯 Type Scale",h2:"基線格線 Baseline Grid",h3:"漢字與 Latin 混排",
+ h4:"x-height 與 em 方框",body:"排版的節奏來自重複的間隔。Good typography is invisible: 當行高吸附基線格，跨欄的文字基線彼此對齊，頁面便有了安靜的秩序。漢字字面佔滿 em 方框，拉丁小寫僅及 x-height，同字級並置時漢字顯得更大、更密。",
+ small:"註：行高 = ceil(字級 × leading ÷ baseline) × baseline，永遠向上吸附，避免行間擁擠。",
+ caption:"圖說 Caption — 12.8px 級距 · baseline multiple"};
+function render(){
+ state.base=parseFloat($("base").value);state.ratio=parseFloat($("ratio").value);
+ state.baseline=parseFloat($("baseline").value);state.leading=parseFloat($("leading").value);
+ state.cjkScale=parseFloat($("cjk").value);state.xHeight=parseFloat($("xheight").value);
+ $("bv").textContent=state.base+"px";$("blv").textContent=state.baseline+"px";
+ $("ldv").textContent=state.leading.toFixed(2);$("cjv").textContent=state.cjkScale.toFixed(2);
+ $("xhv").textContent=state.xHeight.toFixed(2);
+ var rows=buildScale(state.base,state.ratio,state.baseline,state.leading,state.cjkScale);
+ var sc=rhythmScore(state.base,state.ratio,state.baseline,state.leading,state.cjkScale,state.xHeight);
+ $("score").textContent="節奏分數 rhythm score = "+sc.toFixed(1)+" / 100\n感知大小落差 = "+
+  perceivedMismatch(state.cjkScale,state.xHeight).toFixed(3)+" em";
+ $("scoreBar").style.width=sc+"%";
+ var html="<tr><th>級距</th><th>step</th><th>字級 px</th><th>漢字 px</th><th>行高 px</th><th>行高比</th><th>基線單位</th><th>段距 px</th></tr>";
+ rows.forEach(function(r){html+="<tr><td>"+r.name+"</td><td>"+r.step+"</td><td>"+r.size.toFixed(2)+"</td><td>"+
+  r.cjkSize.toFixed(2)+"</td><td>"+r.lineHeight.toFixed(1)+"</td><td>"+r.lineHeightRatio.toFixed(3)+"</td><td>"+
+  r.baselineUnits+"</td><td>"+r.marginAfter+"</td></tr>";});
+ $("tbl").innerHTML=html;
+ var pv=$("preview");
+ pv.style.backgroundImage="repeating-linear-gradient(to bottom, transparent 0, transparent "+
+  (state.baseline-1)+"px, rgba(179,84,30,.18) "+(state.baseline-1)+"px, rgba(179,84,30,.18) "+state.baseline+"px)";
+ pv.innerHTML=rows.slice().reverse().map(function(r){
+  return '<div style="font-size:'+r.size+'px;line-height:'+r.lineHeight+'px;margin:0 0 '+r.marginAfter+
+   'px"><span style="font-size:'+r.cjkSize+'px">'+SAMPLES[r.name]+'</span></div>';}).join("");
+ $("css").value=cssVariables(rows,state.baseline);}
+["base","ratio","baseline","leading","cjk","xheight"].forEach(function(id){$(id).addEventListener("input",render);});
+$("opt").addEventListener("click",function(){
+ var best=optimizeBaseline(state.base,state.ratio,state.leading,state.cjkScale,state.xHeight);
+ $("optOut").textContent="掃描 baseline 2–16px：最佳 = "+best.baseline+"px（分數 "+best.score.toFixed(1)+"）";
+ $("baseline").value=best.baseline;render();});
+$("copy").addEventListener("click",function(){$("css").select();
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText($("css").value);});
+render();
+window.__app={scaleSize:scaleSize,scaleSteps:scaleSteps,snapLineHeight:snapLineHeight,
+ snapToBaseline:snapToBaseline,cjkAdjustedSize:cjkAdjustedSize,perceivedMismatch:perceivedMismatch,
+ rhythmScore:rhythmScore,optimizeBaseline:optimizeBaseline,buildScale:buildScale,
+ cssVariables:cssVariables,STEPS:STEPS,state:state,render:render};
+</script></body></html>
